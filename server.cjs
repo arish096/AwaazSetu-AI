@@ -36,6 +36,8 @@ loadEnv();
 const PORT = Number(process.env.PORT) || 5000;
 const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:5173";
 const MAX_BODY_SIZE = 100000;
+const AI_TIMEOUT = 45000;
+const MAX_RETRIES = 1;
 
 function sendJSON(res, status, data) {
   if (res.writableEnded) return;
@@ -233,6 +235,77 @@ Return only the final letter.
   ];
 }
 
+// OpenRouter request with one automatic retry
+async function requestOpenRouter(apiKey, model, messages) {
+  const requestBody = JSON.stringify({
+    model,
+    messages,
+    temperature: 0.2,
+    max_tokens: 1800
+  });
+
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      console.log(
+        `OpenRouter request attempt ${attempt + 1}/${MAX_RETRIES + 1}`
+      );
+
+      const response = await fetch(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": FRONTEND_URL,
+            "X-Title": "AwaazSetu AI"
+          },
+          body: requestBody,
+          signal: AbortSignal.timeout(AI_TIMEOUT)
+        }
+      );
+
+      if (
+        !response.ok &&
+        [408, 429, 500, 502, 503, 504].includes(response.status) &&
+        attempt < MAX_RETRIES
+      ) {
+        console.warn(
+          `Temporary OpenRouter error ${response.status}. Retrying once...`
+        );
+
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
+
+      return response;
+    } catch (error) {
+      const isTimeout =
+        error.name === "TimeoutError" ||
+        error.name === "AbortError";
+
+      const isNetworkError =
+        error.name === "TypeError";
+
+      if (
+        attempt < MAX_RETRIES &&
+        (isTimeout || isNetworkError)
+      ) {
+        console.warn(
+          `${isTimeout ? "AI request timed out" : "Network error"}. Retrying once...`
+        );
+
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  throw new Error("AI request failed after retry.");
+}
+
 const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", FRONTEND_URL);
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -339,31 +412,23 @@ const server = http.createServer(async (req, res) => {
         `Generating ${languageSettings[language].name} complaint using model: ${model}`
       );
 
-      const response = await fetch(
-        "https://openrouter.ai/api/v1/chat/completions",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-            "HTTP-Referer": FRONTEND_URL,
-            "X-Title": "AwaazSetu AI"
-          },
-          body: JSON.stringify({
-            model,
-            messages: createMessages(
-              complaint,
-              location,
-              language
-            ),
-            temperature: 0.2,
-            max_tokens: 1800
-          }),
-          signal: AbortSignal.timeout(45000)
-        }
+      const response = await requestOpenRouter(
+        apiKey,
+        model,
+        createMessages(complaint, location, language)
       );
 
-      const data = await response.json();
+      let data;
+
+      try {
+        data = await response.json();
+      } catch {
+        console.error("OpenRouter returned an invalid response.");
+
+        return sendJSON(res, 502, {
+          error: "AI service returned an invalid response."
+        });
+      }
 
       if (!response.ok) {
         console.error(
@@ -373,7 +438,7 @@ const server = http.createServer(async (req, res) => {
         );
 
         return sendJSON(res, 502, {
-          error: "AI service could not generate a draft."
+          error: "AI service could not generate a draft. Please try again."
         });
       }
 
@@ -403,6 +468,7 @@ const server = http.createServer(async (req, res) => {
         language,
         draft
       });
+
     } catch (error) {
       console.error("Backend error:", error.message);
 
@@ -411,7 +477,7 @@ const server = http.createServer(async (req, res) => {
         error.name === "AbortError"
       ) {
         return sendJSON(res, 504, {
-          error: "AI request timed out. Please try again."
+          error: "AI request timed out after retry. Please try again."
         });
       }
 
@@ -437,5 +503,7 @@ server.listen(PORT, () => {
   console.log(
     `AI configured: ${Boolean(process.env.OPENROUTER_API_KEY)}`
   );
+  console.log(`AI timeout: ${AI_TIMEOUT}ms`);
+  console.log(`Automatic retries: ${MAX_RETRIES}`);
   console.log("-----------------------------------");
 });
