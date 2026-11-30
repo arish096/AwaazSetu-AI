@@ -58,17 +58,52 @@ const followUpQuestions = [
   }
 ];
 
-function detectCategory(text = "") {
-  const value = text.toLowerCase();
 
-  if (/water|पानी|नल|जल|पेयजल/.test(value)) return "Water Supply";
-  if (/electric|बिजली|बत्ती|light|power/.test(value)) return "Electricity";
-  if (/road|सड़क|गड्ढा|रास्ता|पुलिया/.test(value)) return "Road & Transport";
-  if (/garbage|कचरा|सफाई|नाली|गंदगी|कूड़ा/.test(value)) return "Sanitation";
-  if (/drain|sewer|जलभराव|नाला/.test(value)) return "Drainage";
+function detectCategory(text = "") {
+  const value = String(text)
+    .toLowerCase()
+    .replace(/[.,!?;:।]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Water supply
+  if (
+    /water|paani|pani|jal|nal|peene ka paani|drinking water|water supply|पानी|जल|नल|पेयजल/.test(value)
+  ) {
+    return "Water Supply";
+  }
+
+  // Electricity
+  if (
+    /electricity|electric|bijli|bijalee|light nahi|light problem|power cut|power outage|बिजली|बत्ती/.test(value)
+  ) {
+    return "Electricity";
+  }
+
+  // Roads and transport
+  if (
+    /road|roads|sadak|sarak|rasta|raasta|gaddha|gadde|kharaab sadak|kharab sadak|street|footpath|pothole|bridge|pul|सड़क|रास्ता|गड्ढा|पुलिया|पुल/.test(value)
+  ) {
+    return "Road & Transport";
+  }
+
+  // Drainage
+  if (
+    /drainage|drain|sewer|sewage|nala|naala|naali|nali|waterlogging|jalbharav|जलभराव|नाला|नाली/.test(value)
+  ) {
+    return "Drainage";
+  }
+
+  // Sanitation
+  if (
+    /garbage|kachra|kooda|koora|safai|gandagi|dirty area|waste collection|dustbin|कचरा|कूड़ा|सफाई|गंदगी/.test(value)
+  ) {
+    return "Sanitation";
+  }
 
   return "Other";
 }
+
 
 function getSavedComplaints() {
   try {
